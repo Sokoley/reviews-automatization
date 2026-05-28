@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ВМПАВТО — ответы на отзывы</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="page">
+    <header class="header">
+      <div>
+        <p class="eyebrow">OZON · DeepSeek · RAG</p>
+        <h1>Генератор ответов на негативные отзывы</h1>
+        <p class="subtitle">Тестовый интерфейс на базе базы знаний ВМПАВТО</p>
+      </div>
+      <div class="status-card" id="statusCard">
+        <div class="status-row"><span>База знаний</span><strong id="indexStatus">—</strong></div>
+        <div class="status-row"><span>DeepSeek API</span><strong id="apiStatus">—</strong></div>
+        <div class="status-row"><span>Ozon API</span><strong id="ozonStatus">—</strong></div>
+        <div class="status-row"><span>Модель</span><strong id="modelStatus">—</strong></div>
+      </div>
+    </header>
+
+    <section class="panel ozon-panel">
+      <div class="ozon-header">
+        <div>
+          <h2>Неотвеченные отзывы из Ozon</h2>
+          <p class="hint">Последние 100 неотвеченных отзывов с текстом и оценкой 1–3. Сгенерированные ответы можно отправить в Ozon.</p>
+        </div>
+        <div class="ozon-actions">
+          <span id="ozonReviewsMeta" class="ozon-meta">—</span>
+          <button id="generateAllBtn" type="button" class="btn primary" disabled>Сгенерировать все ответы</button>
+          <button id="sendAllBtn" type="button" class="btn primary danger" disabled>Отправить все в Ozon</button>
+          <button id="refreshOzonBtn" type="button" class="btn secondary">Обновить</button>
+        </div>
+      </div>
+      <div id="generateAllProgress" class="generate-all-progress hidden"></div>
+      <div id="sendAllProgress" class="generate-all-progress hidden"></div>
+      <div id="ozonLoader" class="loader hidden">Загрузка отзывов из Ozon…</div>
+      <div id="ozonError" class="error hidden"></div>
+      <div id="ozonReviewsList" class="ozon-reviews-list">
+        <p class="placeholder">Отзывы загрузятся автоматически, если настроен Ozon API</p>
+      </div>
+    </section>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
