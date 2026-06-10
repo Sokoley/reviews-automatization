@@ -45,6 +45,8 @@ FORBIDDEN_RESPONSE_RULES = """\
 - Не предлагай возврат через Ozon, если покупатель уже использовал или опробовал продукт
 - При указании раздела личного кабинета Ozon пиши только «Возвраты» — не «Возвраты и претензии»
   и не «Возвраты и споры»
+- Не используй слово «угар» в ответах: для отложений в двигателе пиши «нагар»,
+  для расхода масла — «расход масла» (не «угар масла», не «утечек и угара»)
 """
 
 _OZON_SECTION_REPLACEMENTS = (
@@ -52,6 +54,36 @@ _OZON_SECTION_REPLACEMENTS = (
     (re.compile(r"«Возвраты и споры»", re.IGNORECASE), "«Возвраты»"),
     (re.compile(r'"Возвраты и претензии"'), "«Возвраты»"),
     (re.compile(r'"Возвраты и споры"'), "«Возвраты»"),
+)
+
+_OIL_TERMINOLOGY_REPLACEMENTS = (
+    (re.compile(r"наличие утечек и угара", re.IGNORECASE), "наличие утечек и нагара"),
+    (re.compile(r"утечек, угара", re.IGNORECASE), "утечек, нагара"),
+    (re.compile(r"утечек и угара", re.IGNORECASE), "утечек и нагара"),
+    (re.compile(r"утечки и угара", re.IGNORECASE), "утечки и нагара"),
+    (re.compile(r"Появление угара масла", re.IGNORECASE), "Повышенный расход масла"),
+    (re.compile(r"снижение угара масла", re.IGNORECASE), "снижение расхода масла"),
+    (re.compile(r"снижения угара масла", re.IGNORECASE), "снижения расхода масла"),
+    (re.compile(r"устранения угара масла", re.IGNORECASE), "устранения повышенного расхода масла"),
+    (re.compile(r"от угара масла", re.IGNORECASE), "от повышенного расхода масла"),
+    (re.compile(r"изменения в угаре", re.IGNORECASE), "изменения в расходе масла"),
+    (re.compile(r"Увеличенный угар", re.IGNORECASE), "Увеличенный расход масла"),
+    (re.compile(r"Угар масла", re.IGNORECASE), "Расход масла"),
+    (re.compile(r"При заметном угаре", re.IGNORECASE), "При заметном расходе масла"),
+    (re.compile(r"При выраженном угаре", re.IGNORECASE), "При выраженном расходе масла"),
+    (re.compile(r"на одном масле угар проявился", re.IGNORECASE), "на одном масле повышенный расход масла проявился"),
+    (re.compile(r"а угар зависит", re.IGNORECASE), "а расход масла зависит"),
+    (re.compile(r"сильный угар", re.IGNORECASE), "сильный расход масла"),
+    (re.compile(r"низкому угару", re.IGNORECASE), "низкому расходу масла"),
+    (re.compile(r"на угар влияют", re.IGNORECASE), "на расход масла влияют"),
+    (re.compile(r"шума и угара", re.IGNORECASE), "шума и расхода масла"),
+    (re.compile(r"проблему угара масла", re.IGNORECASE), "проблему повышенного расхода масла"),
+    (re.compile(r"нет угара", re.IGNORECASE), "нет повышенного расхода масла"),
+    (re.compile(r"уменьшение угара", re.IGNORECASE), "уменьшение расхода масла"),
+    (re.compile(r"снижения угара", re.IGNORECASE), "снижения расхода масла"),
+    (re.compile(r"снижение угара", re.IGNORECASE), "снижение расхода масла"),
+    (re.compile(r"высокий угар", re.IGNORECASE), "высокий расход масла"),
+    (re.compile(r"Если угар остался", re.IGNORECASE), "Если расход масла остался"),
 )
 
 REVIEW_FACT_RULES = """\
@@ -316,6 +348,8 @@ def build_messages(
 def sanitize_answer_text(text: str) -> str:
     cleaned = text
     for pattern, replacement in _OZON_SECTION_REPLACEMENTS:
+        cleaned = pattern.sub(replacement, cleaned)
+    for pattern, replacement in _OIL_TERMINOLOGY_REPLACEMENTS:
         cleaned = pattern.sub(replacement, cleaned)
     return cleaned
 
