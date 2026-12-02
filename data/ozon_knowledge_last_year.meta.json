@@ -1,0 +1,17 @@
+{
+  "period_from": "2025-11-25T09:01:38Z",
+  "period_to": "2026-11-25T09:01:38Z",
+  "processed_reviews": 61102,
+  "entries": 60943,
+  "with_product_name": 60943,
+  "ratings": {
+    "1": 3155,
+    "2": 1099,
+    "3": 1623,
+    "4": 664,
+    "5": 54402
+  },
+  "no_seller_answer": 16,
+  "comment_errors": 0,
+  "output": "/Users/sokoley/Desktop/vmpauto/reviews-automatization/data/ozon_knowledge_last_year.json"
+}

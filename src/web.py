@@ -11,9 +11,9 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from src.config import DeepSeekConfig, INDEX_PATH, PROJECT_ROOT
+from src.config import INDEX_PATH, OZON_INDEX_PATH, PROJECT_ROOT, DeepSeekConfig
 from src.ozon_client import OzonApiError, OzonClient, OzonConfig
-from src.predict import generate_answer_with_context
+from src.predict import generate_answer_with_context, select_search_result
 
 WEB_DIR = PROJECT_ROOT / "web"
 app = FastAPI(title="ВМПАВТО — ответы на отзывы", version="1.3.0")
@@ -24,7 +24,7 @@ _ozon_reviews_cache: dict[str, object] = {"expires_at": 0.0, "items": []}
 
 
 class GenerateRequest(BaseModel):
-    review: str = Field(..., min_length=3, max_length=5000)
+    review: str = Field(..., min_length=1, max_length=5000)
     product_name: str | None = Field(default=None, max_length=500)
     sku: str | None = Field(default=None, max_length=100)
     rating: int | None = Field(default=None, ge=1, le=5)
@@ -47,6 +47,7 @@ class GenerateResponse(BaseModel):
     is_new_question: bool = False
     reused_from_base: bool = False
     best_match_score: float | None = None
+    knowledge_source: str | None = None
 
 
 class StatusResponse(BaseModel):
@@ -150,7 +151,7 @@ async def index() -> FileResponse:
 
 @app.get("/api/status", response_model=StatusResponse)
 async def status() -> StatusResponse:
-    index_ready = INDEX_PATH.exists()
+    index_ready = INDEX_PATH.exists() or OZON_INDEX_PATH.exists()
     api_key_set = bool(os.getenv("DEEPSEEK_API_KEY", "").strip())
     model = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
 
@@ -159,8 +160,12 @@ async def status() -> StatusResponse:
         try:
             from src.knowledge_base import KnowledgeBase
 
-            kb = KnowledgeBase.load(INDEX_PATH)
-            entries_hint = str(len(kb.entries))
+            if OZON_INDEX_PATH.exists():
+                ozon_kb = KnowledgeBase.load(OZON_INDEX_PATH)
+                entries_hint = f"объединённая {len(ozon_kb.entries)}"
+            elif INDEX_PATH.exists():
+                legacy_kb = KnowledgeBase.load(INDEX_PATH)
+                entries_hint = f"старая {len(legacy_kb.entries)}"
         except Exception:
             entries_hint = "нужна пересборка индекса"
 
@@ -175,14 +180,14 @@ async def status() -> StatusResponse:
 
 
 @app.get("/api/ozon/reviews", response_model=OzonReviewsResponse)
-async def ozon_reviews(refresh: bool = False, limit: int = 100) -> OzonReviewsResponse:
+async def ozon_reviews(refresh: bool = False, limit: int = 300) -> OzonReviewsResponse:
     if not OzonConfig.is_configured():
         raise HTTPException(
             status_code=503,
             detail="Не заданы OZON_CLIENT_ID и OZON_API_KEY. Добавьте их в файл .env",
         )
 
-    safe_limit = max(1, min(limit, 100))
+    safe_limit = max(1, min(limit, 300))
     try:
         reviews, cached = await _load_ozon_reviews(safe_limit, force_refresh=refresh)
     except ValueError as exc:
@@ -274,7 +279,7 @@ async def send_ozon_replies(payload: OzonReplyBatchRequest) -> OzonReplyBatchRes
 
 @app.post("/api/generate", response_model=GenerateResponse)
 async def generate(payload: GenerateRequest) -> GenerateResponse:
-    if not INDEX_PATH.exists():
+    if not INDEX_PATH.exists() and not OZON_INDEX_PATH.exists():
         raise HTTPException(
             status_code=503,
             detail="Индекс базы знаний не найден. Запустите: python -m src.build_index",
@@ -299,11 +304,8 @@ async def generate(payload: GenerateRequest) -> GenerateResponse:
         top_k = int(os.getenv("TOP_K_EXAMPLES", "5"))
 
     if payload.rag_only:
-        from src.knowledge_base import KnowledgeBase
-
         try:
-            kb = KnowledgeBase.load(INDEX_PATH)
-            search_result = kb.search_with_scores(
+            search_result, knowledge_source, _resolved = select_search_result(
                 review=review,
                 product_name=product_name,
                 sku=sku,
@@ -312,6 +314,8 @@ async def generate(payload: GenerateRequest) -> GenerateResponse:
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
 
         return GenerateResponse(
             answer=None,
@@ -320,6 +324,7 @@ async def generate(payload: GenerateRequest) -> GenerateResponse:
             rag_only=True,
             is_new_question=search_result.is_new_question,
             best_match_score=search_result.best_score,
+            knowledge_source=knowledge_source,
         )
 
     if cfg is None:
@@ -338,6 +343,8 @@ async def generate(payload: GenerateRequest) -> GenerateResponse:
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Ошибка DeepSeek API: {exc}") from exc
 
@@ -349,6 +356,7 @@ async def generate(payload: GenerateRequest) -> GenerateResponse:
         is_new_question=result.is_new_question,
         reused_from_base=result.reused_from_base,
         best_match_score=result.best_match_score,
+        knowledge_source=result.knowledge_source,
     )
 
 

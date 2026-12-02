@@ -28,6 +28,19 @@ def lexical_overlap(query: str, candidate: str) -> float:
     return len(query_tokens & candidate_tokens) / len(query_tokens)
 
 
+def same_claim(query: str, candidate: str) -> bool:
+    """Короткий отзыв не считается тем же вопросом, что длинный текст с одним общим словом."""
+    query_tokens = tokenize_meaningful(query)
+    candidate_tokens = tokenize_meaningful(candidate)
+    if not query_tokens or not candidate_tokens:
+        return False
+    if len(query_tokens) <= 4 and len(candidate_tokens) > len(query_tokens) + 3:
+        return False
+    overlap = len(query_tokens & candidate_tokens)
+    jaccard = overlap / len(query_tokens | candidate_tokens)
+    return jaccard >= 0.5
+
+
 def hybrid_similarity(semantic_score: float, query: str, candidate: str) -> float:
     lexical = lexical_overlap(query, candidate)
     if lexical < LOW_LEXICAL_PENALTY_THRESHOLD:

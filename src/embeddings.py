@@ -45,4 +45,5 @@ def encode_query(text: str) -> np.ndarray:
 def cosine_scores(query_vector: np.ndarray, matrix: np.ndarray) -> np.ndarray:
     if matrix.size == 0:
         return np.array([], dtype=np.float32)
-    return matrix @ query_vector
+    scores = matrix @ query_vector
+    return np.nan_to_num(scores, nan=0.0, posinf=0.0, neginf=0.0)

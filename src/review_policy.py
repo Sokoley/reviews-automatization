@@ -46,6 +46,7 @@ POST_USE_DISSATISFACTION_MARKERS = (
     "не рекомендую",
     "не помог",
     "не работает",
+    "работа",
     "нет эффекта",
     "малая эффектив",
     "низкая эффектив",
@@ -347,11 +348,11 @@ def answer_assumes_unstated_actions(review: str, answer: str) -> bool:
 ANSWER_TOPIC_REQUIREMENTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (
         ("расход масл", "угар", "расхода масла", "долив масл"),
-        ("расход", "угар", "долив", "жрет", "масл", "утек", "пролил"),
+        ("расход", "угар", "долив", "жрет", "подъеда", "уходит", "утек", "пролил"),
     ),
     (
         ("цилиндропоршнев", "состояние двигателя", "гидрокomp", "гидрик", "вязкост"),
-        ("двигател", "мотор", "гидрик", "авто", "машин", "расход", "угар", "масл"),
+        ("двигател", "мотор", "гидрик", "расход", "угар", "вязкост", "долив"),
     ),
     (
         ("нет эффекта", "не помог", "не дал эффект"),
@@ -363,22 +364,24 @@ ANSWER_TOPIC_REQUIREMENTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] =
     ),
 )
 
-WRONG_PRODUCT_REVIEW_MARKERS = (
-    "не тот товар",
-    "не той",
-    "не та",
-    "не то приш",
-    "перепут",
-    "другой товар",
-    "марк",
-    "иарк",
-    "бренд",
-    "не той иар",
-    "не та иар",
-    "пришел не",
-    "пришёл не",
-    "пришла не",
-    "пришло не",
+# Только явное несовпадение позиции. Короткие куски «не та», «марк», «бренд», «перепут»
+# ловят обычные фразы: «не так», «маркетинг», «брендов», «запах не перепутаешь».
+WRONG_PRODUCT_REVIEW_PATTERNS = (
+    r"не\s+тот\s+товар",
+    r"не\s+та\s+марк",
+    r"не\s+той\s+марк",
+    r"не\s+тот\s+бренд",
+    r"друг(?:ой|ая|ое|ие)\s+товар",
+    r"перепутал\w*",
+    r"перепутан\w*",
+    r"пришл\w*\s+не\s+то\b",
+    r"пришл\w*\s+не\s+тот\b",
+    r"пришл\w*\s+не\s+та\s+",
+    r"не\s+то\s+пришл",
+    r"не\s+та\s+позици",
+    r"не\s+тот\s+артикул",
+    r"не\s+та\s+иарк",
+    r"не\s+той\s+иарк",
 )
 
 SHORT_WRONG_PRODUCT_REVIEWS = frozenset(
@@ -396,7 +399,7 @@ def review_about_wrong_product(review: str) -> bool:
     if compact in SHORT_WRONG_PRODUCT_REVIEWS:
         return True
 
-    return _contains_any(text, WRONG_PRODUCT_REVIEW_MARKERS)
+    return any(re.search(pattern, text) for pattern in WRONG_PRODUCT_REVIEW_PATTERNS)
 
 
 WRONG_APPLICATION_REVIEW_MARKERS = (
@@ -573,11 +576,194 @@ def answer_introduces_unrelated_topics(review: str, answer: str) -> bool:
     return False
 
 
-def answer_is_inconsistent_with_review(review: str, answer: str) -> bool:
+_WRONG_PRODUCT_ANSWER_PATTERNS = (
+    r"не\s+тот\s+товар",
+    r"заказанной\s+позиции",
+    r"сборк\w*\s+заказа",
+    r"фото\s+товара\s+и\s+упаковки",
+)
+
+
+def answer_uses_wrong_product_script(review: str, answer: str) -> bool:
+    """Шаблон «пришёл не тот товар» в отзыве про другое."""
+    if review_about_wrong_product(review):
+        return False
+    answer_norm = _normalize_text(answer)
+    return any(re.search(pattern, answer_norm) for pattern in _WRONG_PRODUCT_ANSWER_PATTERNS)
+
+
+_PRAISE_ANSWER_MARKERS = (
+    "понравил",
+    "приятного использования",
+    "высокую оценку",
+    "благодар",
+    "спасибо за",
+    "оценка очень важна",
+    "рады, что",
+    "рады что",
+    "превосходить ваши ожидания",
+)
+
+_COAGULATION_REVIEW_MARKERS = ("свернул", "сгустк", "эмульс")
+_COAGULATION_NORMAL_MARKERS = (
+    "вымыт",
+    "взвес",
+    "это связан",
+    "возможн образован",
+    "штатная работ",
+    "нормальная работ",
+)
+_UNMENTIONED_PRODUCT_MARKERS = ("валера", "silicot", "силикот", "раскоксов")
+
+
+def normalize_review_for_search(review: str) -> str:
+    """Чинит частые опечатки, чтобы поиск шёл по смыслу, а не по буквам."""
+    return re.sub(r"(?i)\bка+кс\w*\b", "коксуется", review)
+
+
+def review_has_no_claim(review: str) -> bool:
+    return len(re.findall(r"[а-яёa-z]", review.lower())) < 3
+
+
+_VAGUE_REVIEW_TOKENS = frozenset(
+    {
+        "норм",
+        "норма",
+        "нормально",
+        "нормас",
+        "ок",
+        "окей",
+        "хорошо",
+        "ничего",
+        "ниче",
+        "средне",
+        "сойдет",
+        "пойдет",
+        "обычно",
+        "масло",
+        "ладно",
+        "годится",
+        "удовл",
+        "удовлетворительно",
+    }
+)
+
+_COMPLAINT_HINTS = (
+    "не ",
+    "плох",
+    "слаб",
+    "ужас",
+    "брак",
+    "теч",
+    "воня",
+    "запах",
+    "передума",
+    "верну",
+    "обман",
+    "развод",
+    "дорого",
+    "шум",
+    "стук",
+    "расход",
+    "сгуст",
+    "сверн",
+    "кокс",
+    "какс",
+    "работ",
+    "аналог",
+    "упаков",
+    "крыш",
+    "достав",
+    "пришл",
+    "слом",
+    "полом",
+)
+
+
+def review_has_no_concrete_complaint(review: str) -> bool:
+    """В отзыве нет названной претензии: точка, «норм», «масло как масло»."""
+    if review_has_no_claim(review):
+        return True
+    text = _normalize_text(review)
+    if any(hint in text for hint in _COMPLAINT_HINTS):
+        return False
+    from src.similarity import tokenize_meaningful
+
+    tokens = tokenize_meaningful(review)
+    if not tokens:
+        return True
+    return len(text) <= 80 and tokens <= _VAGUE_REVIEW_TOKENS
+
+
+def answer_mentions_loyalty(answer: str) -> bool:
+    return "лояльн" in _normalize_text(answer)
+
+
+def answer_is_praise_template(answer: str) -> bool:
+    answer_norm = _normalize_text(answer)
+    return any(marker in answer_norm for marker in _PRAISE_ANSWER_MARKERS)
+
+
+def answer_reframes_coagulation(review: str, answer: str) -> bool:
+    """«Свернулось сгустками» — не штатное вымывание отложений."""
+    review_norm = _normalize_text(review)
+    if not any(marker in review_norm for marker in _COAGULATION_REVIEW_MARKERS):
+        return False
+    if any(marker in review_norm for marker in ("отмыл", "промыл", "вымыл")):
+        return False
+    answer_norm = _normalize_text(answer)
+    return any(_affirms(answer_norm, marker) for marker in _COAGULATION_NORMAL_MARKERS)
+
+
+def _affirms(text: str, marker: str) -> bool:
+    for match in re.finditer(re.escape(marker), text):
+        prefix = text[max(0, match.start() - 16) : match.start()]
+        if re.search(r"(?:^|\s)не\s+$", prefix):
+            continue
+        return True
+    return False
+
+
+def answer_names_unmentioned_product(
+    review: str,
+    answer: str,
+    product_name: str | None = None,
+) -> bool:
+    blob = _normalize_text(f"{review}\n{product_name or ''}")
+    answer_norm = _normalize_text(answer)
+    return any(
+        marker in answer_norm and marker not in blob
+        for marker in _UNMENTIONED_PRODUCT_MARKERS
+    )
+
+
+def answer_is_too_thin(answer: str) -> bool:
+    body = re.sub(r"здравствуйте\s*!", "", answer, flags=re.IGNORECASE)
+    body = re.sub(
+        r"(?i)с\s+уважением\s*,?\s*(?:команда(?:\s+компании)?\s+|компания\s+)?вмпавто\s*[.!]?",
+        "",
+        body,
+    )
+    body = re.sub(r"\s+", "", body)
+    return len(body) < 40
+
+
+def answer_is_inconsistent_with_review(
+    review: str,
+    answer: str,
+    rating: int | None = None,
+    product_name: str | None = None,
+) -> bool:
     return (
         answer_assumes_unstated_actions(review, answer)
         or answer_introduces_unrelated_topics(review, answer)
         or answer_suggests_unavailable_return(review, answer)
         or answer_inappropriate_for_damage_redirect(review, answer)
         or answer_uses_forbidden_handoff_phrases(answer)
+        or answer_uses_wrong_product_script(review, answer)
+        or answer_reframes_coagulation(review, answer)
+        or answer_names_unmentioned_product(review, answer, product_name)
+        or answer_is_too_thin(answer)
+        or answer_mentions_loyalty(answer)
+        or (rating is not None and rating <= 3 and answer_is_praise_template(answer))
     )

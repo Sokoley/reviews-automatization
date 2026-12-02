@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from dataclasses import dataclass
 from typing import Any
@@ -12,7 +13,7 @@ BASE_URL = "https://api-seller.ozon.ru"
 DEFAULT_LIST_PATH = os.getenv("OZON_REVIEW_LIST_PATH", "/v2/review/list")
 DEFAULT_REPLY_PATH = os.getenv("OZON_REVIEW_REPLY_PATH", "/v1/review/comment/create")
 FALLBACK_LIST_PATH = "/v1/review/list"
-MAX_SCAN_PAGES = int(os.getenv("OZON_MAX_SCAN_PAGES", "30"))
+MAX_SCAN_PAGES = int(os.getenv("OZON_MAX_SCAN_PAGES", "280"))
 MIN_RATING = 1
 MAX_RATING = 3
 
@@ -83,8 +84,15 @@ class OzonClient:
         }
 
     async def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
-        async with httpx.AsyncClient(base_url=BASE_URL, timeout=30.0) as client:
-            response = await client.post(path, json=body, headers=self._headers())
+        delay = 0.6
+        response = None
+        for attempt in range(6):
+            async with httpx.AsyncClient(base_url=BASE_URL, timeout=30.0) as client:
+                response = await client.post(path, json=body, headers=self._headers())
+            if response.status_code != 429 or attempt == 5:
+                break
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 8)
 
         if response.status_code >= 400:
             detail = response.text.strip() or response.reason_phrase
@@ -183,8 +191,8 @@ class OzonClient:
             return False
         return MIN_RATING <= rating <= MAX_RATING
 
-    async def fetch_unanswered_reviews(self, limit: int = 100) -> list[OzonReview]:
-        limit = max(1, min(limit, 100))
+    async def fetch_unanswered_reviews(self, limit: int = 300) -> list[OzonReview]:
+        limit = max(1, min(limit, 300))
         collected: list[dict[str, Any]] = []
         last_id: str | None = None
         active_path = self.cfg.review_list_path
@@ -223,6 +231,7 @@ class OzonClient:
 
             if not has_next or not last_id:
                 break
+            await asyncio.sleep(0.35)
 
         unique_skus = {
             str(item.get("sku"))
@@ -256,6 +265,10 @@ class OzonClient:
         if comment_id is None and isinstance(payload.get("result"), dict):
             comment_id = payload["result"].get("comment_id")
         return str(comment_id) if comment_id is not None else None
+
+    async def resolve_product_names(self, skus: set[str]) -> dict[str, str | None]:
+        await self._prefetch_product_names(skus)
+        return {sku: self._product_names.get(sku) for sku in skus}
 
     async def _prefetch_product_names(self, skus: set[str]) -> None:
         pending = [sku for sku in skus if sku not in self._product_names]
@@ -328,20 +341,25 @@ class OzonClient:
             return
 
         try:
-            from src.config import INDEX_PATH
+            from src.config import INDEX_PATH, OZON_INDEX_PATH
             from src.knowledge_base import KnowledgeBase
 
-            if not INDEX_PATH.exists():
-                return
-
-            kb = KnowledgeBase.load(INDEX_PATH)
+            bases = []
+            for path in (OZON_INDEX_PATH, INDEX_PATH):
+                if path.exists():
+                    bases.append(KnowledgeBase.load(path))
         except Exception:
             return
 
+        if not bases:
+            return
+
         for sku in missing:
-            product_name = kb.resolve_product_name(product_name=None, sku=sku)
-            if product_name:
-                self._product_names[sku] = product_name
+            for kb in bases:
+                product_name = kb.resolve_product_name(product_name=None, sku=sku)
+                if product_name:
+                    self._product_names[sku] = product_name
+                    break
 
     async def _fetch_product_name(self, sku: str) -> str | None:
         try:

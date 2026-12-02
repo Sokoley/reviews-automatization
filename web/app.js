@@ -7,6 +7,29 @@ const generateAllBtn = document.getElementById("generateAllBtn");
 const sendAllBtn = document.getElementById("sendAllBtn");
 const generateAllProgress = document.getElementById("generateAllProgress");
 const sendAllProgress = document.getElementById("sendAllProgress");
+const productFilter = document.getElementById("productFilter");
+const topicFilter = document.getElementById("topicFilter");
+
+const REVIEW_TOPICS = [
+  { id: "no-claim", label: "Нет конкретной претензии" },
+  { id: "wrong-product", label: "Не тот товар" },
+  { id: "changed-mind", label: "Передумал брать" },
+  { id: "packaging", label: "Упаковка и доставка" },
+  { id: "smell", label: "Запах" },
+  { id: "coagulation", label: "Масло свернулось" },
+  { id: "coking", label: "Коксуется" },
+  { id: "oil-use", label: "Расход масла" },
+  { id: "noise", label: "Шум и стук" },
+  { id: "damage", label: "Поломка" },
+  { id: "weak-effect", label: "Слабый эффект" },
+  { id: "other", label: "Другая тема" },
+];
+
+const VAGUE_TOKENS = new Set([
+  "норм", "норма", "нормально", "нормас", "ок", "окей", "хорошо", "ничего",
+  "ниче", "средне", "сойдет", "пойдет", "обычно", "масло", "ладно", "годится",
+  "удовл", "удовлетворительно",
+]);
 
 let ozonReviews = [];
 let ozonMeta = {};
@@ -22,6 +45,7 @@ function defaultReviewState() {
     isNewQuestion: false,
     reusedFromBase: false,
     bestScore: null,
+    knowledgeSource: null,
     error: null,
     sendStatus: "idle",
     sendError: null,
@@ -40,7 +64,7 @@ async function loadStatus() {
   const data = await res.json();
 
   document.getElementById("indexStatus").textContent = data.index_ready
-    ? `${data.entries_hint} записей`
+    ? data.entries_hint
     : "не найден";
   document.getElementById("indexStatus").className = data.index_ready ? "ok" : "bad";
 
@@ -64,12 +88,117 @@ async function loadStatus() {
   }
 }
 
+function asText(value, fallback) {
+  if (typeof value === "string" && value.trim()) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const parts = value
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (item && typeof item.msg === "string") return item.msg;
+        return "";
+      })
+      .filter(Boolean);
+    return parts.join("; ") || fallback;
+  }
+  if (value && typeof value === "object" && typeof value.msg === "string") {
+    return value.msg;
+  }
+  return fallback;
+}
+
 function escapeHtml(value) {
-  return String(value)
+  return String(value ?? "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+}
+
+function reviewProductLabel(review) {
+  return asText(review.product_name, "Название товара не найдено");
+}
+
+function normalizeReviewText(text) {
+  return asText(text, "").toLowerCase().replaceAll("ё", "е");
+}
+
+function meaningfulTokens(text) {
+  return (text.match(/[a-zа-я0-9]+/g) || []).filter(
+    (token) => token.length > 2 && !["как", "это", "все", "для", "при", "уже", "нет", "так", "очень", "или", "только"].includes(token),
+  );
+}
+
+function reviewTopicId(review) {
+  const text = normalizeReviewText(review.text);
+  const letters = (text.match(/[а-яa-z]/g) || []).length;
+  if (letters < 3) return "no-claim";
+  if (/не\s+тот\s+товар|не\s+та\s+марк|не\s+той\s+марк|перепутал|пришл\w*\s+не\s+то\b|пришл\w*\s+не\s+тот\b/.test(text)) {
+    return "wrong-product";
+  }
+  if (/передумал|не\s+стал\s+брать|не\s+буду\s+брать/.test(text)) return "changed-mind";
+  if (/упаков|помят|вскрыт|достав|крышк|коробк|пакет/.test(text)) return "packaging";
+  if (/запах|воня|аромат/.test(text)) return "smell";
+  if (/свернул|сгустк|эмульс/.test(text)) return "coagulation";
+  if (/ка+ксу|коксу/.test(text)) return "coking";
+  if (/расход|угар|долив|жрет|подъеда/.test(text)) return "oil-use";
+  if (/шум|стук|гремит|воет/.test(text)) return "noise";
+  if (/полом|заклинил|вышел из строя|ремонт/.test(text)) return "damage";
+  if (/слаб|не работ|не очень|нет эффект|аналог|маркетинг|не помог|не понрав/.test(text)) {
+    return "weak-effect";
+  }
+  const tokens = meaningfulTokens(text);
+  const vague = text.length <= 80 && tokens.length > 0 && tokens.every((token) => VAGUE_TOKENS.has(token));
+  if (vague || tokens.length === 0) return "no-claim";
+  return "other";
+}
+
+function topicLabel(topicId) {
+  return REVIEW_TOPICS.find((topic) => topic.id === topicId)?.label || "Другая тема";
+}
+
+function visibleReviews() {
+  return ozonReviews.filter((review) => {
+    if (productFilter.value && reviewProductLabel(review) !== productFilter.value) return false;
+    if (topicFilter.value && reviewTopicId(review) !== topicFilter.value) return false;
+    return true;
+  });
+}
+
+function fillFilters() {
+  const selectedProduct = productFilter.value;
+  const selectedTopic = topicFilter.value;
+  const productCounts = new Map();
+  const topicCounts = new Map();
+
+  for (const review of ozonReviews) {
+    const product = reviewProductLabel(review);
+    productCounts.set(product, (productCounts.get(product) || 0) + 1);
+    const topic = reviewTopicId(review);
+    topicCounts.set(topic, (topicCounts.get(topic) || 0) + 1);
+  }
+
+  const productOptions = [...productCounts.entries()].sort(
+    (left, right) => right[1] - left[1] || left[0].localeCompare(right[0], "ru"),
+  );
+  productFilter.innerHTML = `<option value="">Все товары (${ozonReviews.length})</option>${productOptions
+    .map(([name, count]) => {
+      const shown = name.length > 90 ? `${name.slice(0, 87)}…` : name;
+      return `<option value="${escapeHtml(name)}">${escapeHtml(shown)} (${count})</option>`;
+    })
+    .join("")}`;
+  productFilter.value = selectedProduct && productCounts.has(selectedProduct) ? selectedProduct : "";
+
+  const topicOptions = REVIEW_TOPICS.filter((topic) => topicCounts.has(topic.id));
+  topicFilter.innerHTML = `<option value="">Все темы (${ozonReviews.length})</option>${topicOptions
+    .map((topic) => `<option value="${topic.id}">${escapeHtml(topic.label)} (${topicCounts.get(topic.id)})</option>`)
+    .join("")}`;
+  topicFilter.value = selectedTopic && topicCounts.has(selectedTopic) ? selectedTopic : "";
+
+  const hasReviews = ozonReviews.length > 0;
+  productFilter.disabled = !hasReviews;
+  topicFilter.disabled = !hasReviews;
 }
 
 function formatDate(value) {
@@ -121,14 +250,15 @@ function setSendAllProgress(current, total) {
 }
 
 function countReadyToSend() {
-  return ozonReviews.filter((review) => {
+  return visibleReviews().filter((review) => {
     const state = getReviewState(review.id);
     return state.status === "done" && state.answer && state.sendStatus !== "sent";
   }).length;
 }
 
 function updateActionButtons() {
-  generateAllBtn.disabled = generatingAll || sendingAll || !ozonReviews.length;
+  const visible = visibleReviews();
+  generateAllBtn.disabled = generatingAll || sendingAll || !visible.length;
   sendAllBtn.disabled =
     !ozonRepliesEnabled || generatingAll || sendingAll || countReadyToSend() === 0;
 }
@@ -154,9 +284,15 @@ function answerBadgeHtml(state) {
     badgeText = "Отправлено в Ozon";
   }
 
+  const sourceLabel =
+    state.knowledgeSource === "ozon"
+      ? "База знаний"
+      : state.knowledgeSource === "legacy"
+        ? "Старая база"
+        : "";
   const scoreHint =
     state.bestScore !== null
-      ? `<div class="score-hint">Смысловое сходство с базой: ${(state.bestScore * 100).toFixed(0)}%</div>`
+      ? `<div class="score-hint">${sourceLabel ? `${sourceLabel} · ` : ""}Смысловое сходство с базой: ${(state.bestScore * 100).toFixed(0)}%</div>`
       : "";
 
   return `
@@ -184,19 +320,30 @@ function answerBodyHtml(state) {
 function renderOzonReviews(reviews, meta = {}) {
   ozonReviews = reviews;
   ozonMeta = meta;
+  fillFilters();
+  paintOzonReviews();
+}
 
-  if (!reviews.length) {
+function paintOzonReviews() {
+  const reviews = visibleReviews();
+  const { cached = false, replies_enabled = ozonRepliesEnabled } = ozonMeta;
+  ozonRepliesEnabled = replies_enabled;
+  const sendHint = ozonRepliesEnabled ? " · отправка включена" : " · отправка отключена";
+  const shownHint = reviews.length === ozonReviews.length ? "" : ` · показано ${reviews.length}`;
+  ozonReviewsMeta.textContent = ozonReviews.length
+    ? `${ozonReviews.length} отзывов${shownHint} · оценка 1–3${cached ? " · из кэша" : ""}${sendHint}`
+    : "0 отзывов";
+  updateActionButtons();
+
+  if (!ozonReviews.length) {
     ozonReviewsList.innerHTML = "<p class=\"placeholder\">Неотвеченных отзывов с текстом и оценкой 1–3 не найдено</p>";
-    ozonReviewsMeta.textContent = "0 отзывов";
-    updateActionButtons();
     return;
   }
 
-  const { cached = false, replies_enabled = ozonRepliesEnabled } = meta;
-  ozonRepliesEnabled = replies_enabled;
-  const sendHint = ozonRepliesEnabled ? " · отправка включена" : " · отправка отключена";
-  ozonReviewsMeta.textContent = `${reviews.length} отзывов · оценка 1–3${cached ? " · из кэша" : ""}${sendHint}`;
-  updateActionButtons();
+  if (!reviews.length) {
+    ozonReviewsList.innerHTML = "<p class=\"placeholder\">Нет отзывов по выбранному фильтру</p>";
+    return;
+  }
 
   ozonReviewsList.innerHTML = reviews
     .map((review) => {
@@ -231,7 +378,8 @@ function renderOzonReviews(reviews, meta = {}) {
             <span>#${escapeHtml(review.id.slice(-8))}</span>
           </div>
           <p class="ozon-review-product">${escapeHtml(productTitle)}</p>
-          <p class="ozon-review-text">${escapeHtml(review.text || "Без текста")}</p>
+          <p class="ozon-review-topic">${escapeHtml(topicLabel(reviewTopicId(review)))}</p>
+          <p class="ozon-review-text">${escapeHtml(asText(review.text, "Без текста"))}</p>
 
           <div class="ozon-answer-block${state.isNewQuestion ? " is-new-question" : ""}">
             ${answerBadgeHtml(state)}
@@ -270,7 +418,7 @@ async function loadOzonReviews(forceRefresh = false) {
   setOzonLoading(true);
 
   try {
-    const query = forceRefresh ? "?refresh=true&limit=100" : "?limit=100";
+    const query = forceRefresh ? "?refresh=true&limit=300" : "?limit=300";
     const res = await fetch(`/api/ozon/reviews${query}`);
     const data = await res.json();
 
@@ -300,7 +448,7 @@ async function loadOzonReviews(forceRefresh = false) {
 }
 
 async function generateAnswerForReview(review) {
-  if (!review?.text?.trim()) {
+  if (!asText(review?.text, "").trim()) {
     const state = getReviewState(review.id);
     state.status = "error";
     state.error = "У отзыва нет текста";
@@ -322,7 +470,7 @@ async function generateAnswerForReview(review) {
   renderOzonReviews(ozonReviews, ozonMeta);
 
   const payload = {
-    review: review.text.trim(),
+    review: asText(review.text, "").trim(),
     product_name: review.product_name || null,
     sku: review.sku || null,
     rating: review.rating || null,
@@ -338,7 +486,7 @@ async function generateAnswerForReview(review) {
 
     const data = await res.json();
     if (!res.ok) {
-      throw new Error(data.detail || "Ошибка генерации");
+      throw new Error(asText(data.detail, "Ошибка генерации"));
     }
 
     state.status = "done";
@@ -346,6 +494,7 @@ async function generateAnswerForReview(review) {
     state.isNewQuestion = data.is_new_question;
     state.reusedFromBase = data.reused_from_base;
     state.bestScore = data.best_match_score;
+    state.knowledgeSource = data.knowledge_source || null;
     state.error = null;
     if (state.sendStatus !== "sent") {
       state.sendStatus = "idle";
@@ -360,7 +509,8 @@ async function generateAnswerForReview(review) {
 }
 
 async function generateAllAnswers() {
-  if (generatingAll || !ozonReviews.length) {
+  const queue = visibleReviews();
+  if (generatingAll || !queue.length) {
     return;
   }
 
@@ -369,9 +519,9 @@ async function generateAllAnswers() {
   clearOzonError();
 
   try {
-    for (let index = 0; index < ozonReviews.length; index += 1) {
-      setGenerateAllProgress(index + 1, ozonReviews.length);
-      await generateAnswerForReview(ozonReviews[index]);
+    for (let index = 0; index < queue.length; index += 1) {
+      setGenerateAllProgress(index + 1, queue.length);
+      await generateAnswerForReview(queue[index]);
     }
   } finally {
     generatingAll = false;
@@ -446,7 +596,7 @@ async function sendAllAnswersToOzon() {
     return;
   }
 
-  const pending = ozonReviews.filter((review) => {
+  const pending = visibleReviews().filter((review) => {
     const state = getReviewState(review.id);
     return state.status === "done" && state.answer && state.sendStatus !== "sent";
   });
@@ -533,6 +683,8 @@ sendAllBtn.addEventListener("click", () => {
 });
 
 refreshOzonBtn.addEventListener("click", () => loadOzonReviews(true));
+productFilter.addEventListener("change", () => paintOzonReviews());
+topicFilter.addEventListener("change", () => paintOzonReviews());
 
 loadStatus().catch(() => {
   showOzonError("Не удалось загрузить статус сервиса.");

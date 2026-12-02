@@ -12,6 +12,7 @@ import numpy as np
 from src.embeddings import cosine_scores, encode_query, encode_reviews
 from src.match_policy import assess_match
 from src.product_match import are_compatible_products, is_same_product, is_similar_product
+from src.review_policy import answer_mentions_loyalty, normalize_review_for_search
 from src.similarity import hybrid_similarity, lexical_overlap
 from src.schema import (
     FIELD_ANSWER,
@@ -23,6 +24,8 @@ from src.schema import (
 )
 
 INDEX_VERSION = 2
+MAX_CANDIDATES_PER_GROUP = 400
+_LOAD_CACHE: dict[str, tuple[int, int, "KnowledgeBase"]] = {}
 
 
 @dataclass
@@ -65,6 +68,15 @@ class KnowledgeBase:
     def __init__(self, entries: list[KnowledgeEntry], embeddings: np.ndarray):
         self.entries = entries
         self.embeddings = embeddings
+        self._by_sku: dict[str, list[int]] = {}
+        self._by_product: dict[str, list[int]] = {}
+        self._loyalty = [answer_mentions_loyalty(entry.answer) for entry in entries]
+        for idx, entry in enumerate(entries):
+            sku = self.normalize_sku(entry.sku)
+            if sku:
+                self._by_sku.setdefault(sku, []).append(idx)
+            if entry.product_name:
+                self._by_product.setdefault(entry.product_name, []).append(idx)
 
     @staticmethod
     def normalize_sku(sku: str | None) -> str | None:
@@ -107,7 +119,15 @@ class KnowledgeBase:
 
     @classmethod
     def load(cls, path: Path) -> "KnowledgeBase":
-        with path.open("rb") as f:
+        resolved = path.resolve()
+        stat = resolved.stat()
+        cache_key = str(resolved)
+        stamp = (stat.st_mtime_ns, stat.st_size)
+        cached = _LOAD_CACHE.get(cache_key)
+        if cached is not None and cached[0] == stamp[0] and cached[1] == stamp[1]:
+            return cached[2]
+
+        with resolved.open("rb") as f:
             payload = pickle.load(f)
 
         if payload.get("version") != INDEX_VERSION or "embeddings" not in payload:
@@ -115,7 +135,9 @@ class KnowledgeBase:
                 "Индекс устарел. Пересоберите его: python -m src.build_index --json data/knowledge_base.json"
             )
 
-        return cls(payload["entries"], payload["embeddings"])
+        kb = cls(payload["entries"], payload["embeddings"])
+        _LOAD_CACHE[cache_key] = (stamp[0], stamp[1], kb)
+        return kb
 
     def resolve_product_name(
         self,
@@ -124,13 +146,46 @@ class KnowledgeBase:
     ) -> str | None:
         sku_norm = self.normalize_sku(sku)
         if sku_norm:
-            for entry in self.entries:
-                if self.normalize_sku(entry.sku) == sku_norm and entry.product_name:
-                    return entry.product_name
+            for idx in self._by_sku.get(sku_norm, ()):
+                name = self.entries[idx].product_name
+                if name:
+                    return name
 
         if product_name and product_name.strip():
             return product_name.strip()
         return None
+
+    def contains_product(self, product_name: str | None, sku: str | None) -> bool:
+        """Есть ли в базе этот SKU или то же название товара."""
+        sku_norm = self.normalize_sku(sku)
+        if sku_norm and sku_norm in self._by_sku:
+            return True
+        if not product_name or not product_name.strip():
+            return False
+        return any(is_same_product(product_name, name) for name in self._by_product)
+
+    def _without_loyalty(self, indices: list[int]) -> list[int]:
+        loyalty = self._loyalty
+        return [idx for idx in indices if not loyalty[idx]]
+
+    def _top_indices(self, indices: list[int], scores: np.ndarray, limit: int = MAX_CANDIDATES_PER_GROUP) -> list[int]:
+        indices = self._without_loyalty(indices)
+        if len(indices) <= limit:
+            return indices
+        subset = np.asarray(indices, dtype=np.int64)
+        order = np.argsort(scores[subset])[::-1][:limit]
+        return subset[order].tolist()
+
+    def _top_ranked(self, ranked: list[int], limit: int) -> list[int]:
+        picked: list[int] = []
+        loyalty = self._loyalty
+        for idx in ranked:
+            if loyalty[idx]:
+                continue
+            picked.append(idx)
+            if len(picked) >= limit:
+                break
+        return picked
 
     def _review_scores(self, review: str) -> np.ndarray:
         query_vector = encode_query(review)
@@ -180,6 +235,7 @@ class KnowledgeBase:
         top_k: int = 5,
     ) -> SearchResult:
         del rating  # оценка не участвует в семантическом поиске
+        review = normalize_review_for_search(review)
         sku_norm = self.normalize_sku(sku)
         product_name = self.resolve_product_name(product_name, sku)
         review_scores = self._review_scores(review)
@@ -189,26 +245,24 @@ class KnowledgeBase:
 
         if sku_norm:
             candidate_indices.update(
-                idx
-                for idx, entry in enumerate(self.entries)
-                if self.normalize_sku(entry.sku) == sku_norm
+                self._top_indices(self._by_sku.get(sku_norm, []), review_scores)
             )
 
         if product_name:
+            same_product: list[int] = []
+            for name, indices in self._by_product.items():
+                if is_same_product(product_name, name):
+                    same_product.extend(indices)
+            candidate_indices.update(self._top_indices(same_product, review_scores))
             candidate_indices.update(
                 idx
-                for idx in ranked_by_review
-                if is_same_product(product_name, self.entries[idx].product_name)
-            )
-            candidate_indices.update(
-                idx
-                for idx in ranked_by_review[: max(top_k * 8, top_k * 2)]
+                for idx in self._top_ranked(ranked_by_review, max(top_k * 8, top_k * 2))
                 if are_compatible_products(
                     product_name, self.entries[idx].product_name
                 )
             )
 
-        candidate_indices.update(ranked_by_review[: max(top_k * 4, top_k)])
+        candidate_indices.update(self._top_ranked(ranked_by_review, max(top_k * 4, top_k)))
 
         all_scored = [
             self._make_scored_entry(idx, review, review_scores, sku_norm, product_name)

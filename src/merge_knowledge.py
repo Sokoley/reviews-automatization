@@ -6,7 +6,13 @@ import argparse
 import json
 from pathlib import Path
 
-from src.config import DATA_DIR, INDEX_PATH, KNOWLEDGE_BASE_PATH
+from src.config import (
+    DATA_DIR,
+    INDEX_PATH,
+    KNOWLEDGE_BASE_PATH,
+    OZON_INDEX_PATH,
+    OZON_KNOWLEDGE_BASE_PATH,
+)
 from src.knowledge_base import KnowledgeBase
 from src.parse_docx import compact_entry, load_json_knowledge, save_dataset
 from src.product_match import normalize_product_name
@@ -94,6 +100,52 @@ def merge_knowledge(
     print(f"Индекс RAG: {index_path.resolve()}")
 
 
+def include_legacy_in_ozon(
+    ozon_path: Path = OZON_KNOWLEDGE_BASE_PATH,
+    legacy_path: Path = KNOWLEDGE_BASE_PATH,
+    index_path: Path = OZON_INDEX_PATH,
+) -> None:
+    """Добавляет записи старой базы в новую. При одинаковом отзыве остаётся ответ новой базы."""
+    if not ozon_path.exists():
+        raise SystemExit(f"Файл не найден: {ozon_path}")
+    if not legacy_path.exists():
+        raise SystemExit(f"Файл не найден: {legacy_path}")
+
+    ozon_entries = load_source(ozon_path)
+    legacy_entries = load_source(legacy_path)
+    seen: set[tuple[str, str]] = set()
+    for raw in ozon_entries:
+        entry = normalize_entry(raw)
+        if entry[FIELD_REVIEW] and entry[FIELD_ANSWER]:
+            seen.add(entry_key(entry))
+    added = 0
+    for raw in legacy_entries:
+        entry = normalize_entry(raw)
+        if not entry[FIELD_REVIEW] or not entry[FIELD_ANSWER]:
+            continue
+        key = entry_key(entry)
+        if key in seen:
+            continue
+        ozon_entries.append(entry)
+        seen.add(key)
+        added += 1
+
+    temporary_json = ozon_path.with_suffix(".json.tmp")
+    with temporary_json.open("w", encoding="utf-8") as f:
+        json.dump(ozon_entries, f, ensure_ascii=False, indent=2)
+    temporary_json.replace(ozon_path)
+
+    print(f"В новой базе было записей: {len(ozon_entries) - added}")
+    print(f"Добавлено из старой: {added}")
+    print(f"Итого: {len(ozon_entries)}")
+    print("Сборка индекса...")
+    kb = KnowledgeBase.from_json(ozon_path)
+    temporary = index_path.with_suffix(".pkl.tmp")
+    kb.save(temporary)
+    temporary.replace(index_path)
+    print(f"Индекс: {index_path.resolve()} ({len(kb.entries)} записей)")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Объединение JSON-источников в базу знаний")
     parser.add_argument(
@@ -110,7 +162,16 @@ def main() -> None:
     )
     parser.add_argument("--output", type=Path, default=DATA_DIR)
     parser.add_argument("--index", type=Path, default=INDEX_PATH)
+    parser.add_argument(
+        "--into-ozon",
+        action="store_true",
+        help="Добавить старую базу в новую и пересобрать её индекс",
+    )
     args = parser.parse_args()
+
+    if args.into_ozon:
+        include_legacy_in_ozon()
+        return
 
     if not args.extra.exists():
         raise SystemExit(f"Файл не найден: {args.extra}")

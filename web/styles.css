@@ -354,6 +354,50 @@ select {
   margin-bottom: 16px;
 }
 
+.ozon-filters {
+  display: grid;
+  grid-template-columns: 1.4fr 0.8fr;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.ozon-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.ozon-filter select {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+  color: #0f172a;
+  font: inherit;
+  font-weight: 500;
+}
+
+.ozon-filter select:disabled {
+  color: var(--muted);
+  background: #f8fafc;
+}
+
+.ozon-review-topic {
+  display: inline-block;
+  margin: 0 0 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #3730a3;
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .ozon-header h2 {
   margin: 0 0 6px;
   font-size: 20px;
@@ -510,6 +554,10 @@ select {
 
   .ozon-header {
     flex-direction: column;
+  }
+
+  .ozon-filters {
+    grid-template-columns: 1fr;
   }
 
   .ozon-actions {

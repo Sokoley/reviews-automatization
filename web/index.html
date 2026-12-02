@@ -26,7 +26,7 @@
       <div class="ozon-header">
         <div>
           <h2>Неотвеченные отзывы из Ozon</h2>
-          <p class="hint">Последние 100 неотвеченных отзывов с текстом и оценкой 1–3. Сгенерированные ответы можно отправить в Ozon.</p>
+          <p class="hint">Последние 300 неотвеченных отзывов с текстом и оценкой 1–3. Сгенерированные ответы можно отправить в Ozon.</p>
         </div>
         <div class="ozon-actions">
           <span id="ozonReviewsMeta" class="ozon-meta">—</span>
@@ -34,6 +34,20 @@
           <button id="sendAllBtn" type="button" class="btn primary danger" disabled>Отправить все в Ozon</button>
           <button id="refreshOzonBtn" type="button" class="btn secondary">Обновить</button>
         </div>
+      </div>
+      <div id="ozonFilters" class="ozon-filters">
+        <label class="ozon-filter">
+          <span>Товар</span>
+          <select id="productFilter" disabled>
+            <option value="">Все товары</option>
+          </select>
+        </label>
+        <label class="ozon-filter">
+          <span>Тема отзыва</span>
+          <select id="topicFilter" disabled>
+            <option value="">Все темы</option>
+          </select>
+        </label>
       </div>
       <div id="generateAllProgress" class="generate-all-progress hidden"></div>
       <div id="sendAllProgress" class="generate-all-progress hidden"></div>
@@ -45,6 +59,6 @@
     </section>
   </div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=5"></script>
 </body>
 </html>

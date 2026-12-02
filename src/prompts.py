@@ -9,6 +9,7 @@ from src.product_match import product_kind_label
 from src.review_policy import (
     answer_is_inconsistent_with_review,
     is_general_purpose_product,
+    normalize_review_for_search,
     review_about_wrong_application,
     review_about_wrong_product,
     review_indicates_product_used,
@@ -20,6 +21,11 @@ DAMAGE_REDIRECT_ANSWER = (
     "Здравствуйте! Продукция ВМПАВТО проходит строгий контроль качества "
     "и не должна оказывать негативный эффект при соблюдении инструкций. "
     "Чтобы разобраться в описанной ситуации, пожалуйста, напишите нам в чат Ozon по этому заказу."
+)
+
+NO_CLAIM_ANSWER = (
+    "Здравствуйте! Напишите, пожалуйста, в чат Ozon, что именно вас не устроило. "
+    "Так мы сможем разобраться в ситуации."
 )
 
 WRONG_PRODUCT_ANSWER = (
@@ -47,6 +53,14 @@ FORBIDDEN_RESPONSE_RULES = """\
   и не «Возвраты и споры»
 - Не используй слово «угар» в ответах: для отложений в двигателе пиши «нагар»,
   для расхода масла — «расход масла» (не «угар масла», не «утечек и угара»)
+- Не пиши, что нам жаль, и не извиняйся. Запрещены «жаль», «сожалеем», «извините»,
+  «приносим извинения», «просим прощения», «понимаем ваше недовольство»,
+  «понимаем разочарование», «не оправдал ожиданий»
+- Не упоминай программу лояльности и не проси написать «Программа лояльности» в чат
+- Не пересказывай отзыв и не показывай, что текст собрала модель. Запрещены
+  «вы отметили», «покупатель пишет», «в отзыве указано», «в отзыве не указано»,
+  «спасибо за отзыв», «спасибо, что поделились», «нам важно знать мнение»,
+  «поможет другим покупателям»
 """
 
 _OZON_SECTION_REPLACEMENTS = (
@@ -93,6 +107,17 @@ REVIEW_FACT_RULES = """\
 - Не утверждай, что покупатель отказался от получения, оформил возврат или забрал товар,
   если он об этом не написал
 - Не пиши про расход масла, двигатель, эффект, упаковку и т.п., если покупатель об этом не писал
+- «Свернулось», «сгустки» сразу после заливки — не штатное вымывание отложений.
+  Не называй это нормальной работой продукта и не предлагай ездить на таком масле.
+  Попроси написать в чат Ozon и приложить фото, автомобиль, двигатель, пробег и сколько средства залито
+- «Передумал», «не стал брать» — товар не использовали. Укажи раздел «Возвраты», без сожаления
+- Если в отзыве нет конкретной претензии («норм», «масло как масло», одна точка),
+  не выдумывай поломку и не бери другую тему из примеров.
+  Спроси, что именно не устроило, и попроси написать это в чат Ozon
+- «Слабо работает», «есть аналоги лучше» — отвечай про действие этого продукта.
+  Не благодари и не пиши, что всё понравилось
+- Опечатку «каксуется», «каксуеться» читай как «коксуется» и отвечай на неё, а не проси расшифровать слово
+- Если в отзыве нет слов, только знак препинания, не выдумывай претензию
 - Рекомендация «оформите возврат через Ozon» допустима только если товар, судя по отзыву,
   ещё не был использован или испорчен применением (упаковка, доставка, брак до использования)
 """
@@ -132,7 +157,7 @@ USED_PRODUCT_PROMPT = """\
 Обязательные правила:
 - Не предлагай оформить возврат через Ozon — использованный товар вернуть нельзя
 - Не советуй «вернуть товар», «оформить возврат» и похожие формулировки
-- Вырази сожаление, что продукт не оправдал ожиданий
+- Не пиши, что нам жаль, и не извиняйся
 - Отвечай по теме отзыва: расход, эффект, эффективность, качество применения и т.п.
 - Можно аккуратно упомянуть факторы, влияющие на результат (если это следует из примеров базы),
   но без обвинения покупателя и без споров
@@ -166,11 +191,14 @@ SYSTEM_PROMPT = f"""\
 1. Всегда начинай с «Здравствуйте!»
 2. Тон — спокойный, уважительный, без агрессии
 3. Не спорь с покупателем и не обвиняй его
-4. Не выдумывай факты, которых нет во входных данных и примерах
-5. Ответ — 2–5 предложений
-6. Завершай подписью: «С уважением, команда ВМПАВТО.»
-7. Пиши только текст ответа, без markdown
-8. Приоритет идентификации: SKU, затем название товара; при нехватке прямых примеров
+4. Сначала прочитай отзыв целиком и назови про себя его тему.
+   Отвечай только на неё. Не подменяй тему похожим примером из базы
+5. Формулировки бери из примеров базы с той же темой. Не выдумывай факты
+6. Ответ от компании, спокойно и по делу, 2–5 предложений. Без сожаления, извинений
+   и без пересказа отзыва
+7. Завершай подписью: «С уважением, команда ВМПАВТО.»
+8. Пиши только текст ответа, без markdown и без пояснений, как ты рассуждал
+9. Приоритет идентификации: SKU, затем название товара; при нехватке прямых примеров
    допускается опора на ответы по другим похожим продуктам той же категории
 
 {FORBIDDEN_RESPONSE_RULES}\
@@ -326,7 +354,9 @@ def build_messages(
         and not wrong_product
         and not product_used
         and not wrong_application
-        and not answer_is_inconsistent_with_review(review, reference_answer)
+        and not answer_is_inconsistent_with_review(
+            review, reference_answer, rating, product_name
+        )
     )
     if use_reference:
         user_parts.extend(
@@ -337,12 +367,124 @@ def build_messages(
             ]
         )
 
-    user_parts.extend(["---", f"Отзыв: {review}"])
+    user_parts.extend(
+        [
+            "---",
+            "Прочитай отзыв ниже целиком. Определи, о чём именно он: запах, упаковка, "
+            "крышка, эффект, шум, доставка или другая названная претензия.",
+            "Ответь только на эту претензию. Не переноси в ответ другую тему из примеров.",
+            "Опирайся на примеры базы с той же темой. Пиши от компании, без «жаль», "
+            "извинений и без пересказа отзыва.",
+            "Не копируй благодарность за высокую оценку и ответ «всё понравилось», "
+            "если оценка 1–3 или в отзыве есть претензия.",
+        ]
+    )
+    normalized_review = normalize_review_for_search(review)
+    if normalized_review != review:
+        user_parts.append(f"Смысл отзыва с учётом опечаток: {normalized_review}")
+    user_parts.extend(
+        [
+            f"Отзыв: {review}",
+        ]
+    )
 
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": "\n".join(user_parts)},
     ]
+
+
+_UNPROFESSIONAL_SENTENCE = re.compile(
+    r"(?i)(?:"
+    r"\bжал[ьи]\b|"
+    r"сожал\w*|"
+    r"извиня\w*|"
+    r"извинит\w*|"
+    r"приносим\s+извинен\w*|"
+    r"просим\s+прощен\w*|"
+    r"недовольств\w*|"
+    r"разочарован\w*|"
+    r"неудобств\w*|"
+    r"оправдал\w*\s+ожидан\w*|"
+    r"вы\s+отметили|"
+    r"покупатель\s+пишет|"
+    r"в\s+(?:вашем\s+)?отзыве\s+(?:не\s+)?(?:указан|написан|сказано|говорится)\w*|"
+    r"спасибо,?\s+что\s+поделил\w*|"
+    r"спасибо\s+за\s+(?:ваш\s+)?отзыв|"
+    r"нам\s+важно\s+знать\s+мнение|"
+        r"поможет\s+другим\s+покупател\w*|"
+        r"приятного\s+использован\w*|"
+        r"вам\s+вс[её]\s+понравил\w*|"
+        r"оценка\s+очень\s+важна|"
+        r"спасибо\s+за\s+обратн\w+\s+связь|"
+        r"благодар\w*(?:\s+\w+){0,3}\s+за\s+(?:отзыв|обратн\w+\s+связь)|"
+        r"высокую\s+оценк\w*|"
+        r"лояльност\w*|"
+        r"^\s*понима(?:ю|ем)\b"
+    r")"
+)
+
+
+_MODEL_ASIDE = re.compile(
+    r"(?i)(?:"
+    r"\bthe user\b|"
+    r"\bi(?:'ll| will)\b|"
+    r"without tools|"
+    r"response text|"
+    r"support rules|"
+    r"не используй инструменты|"
+    r"готовый текст ответа|"
+    r"as an ai\b|"
+    r"here(?:'s| is) the"
+    r")"
+)
+
+
+def _latin_majority(text: str) -> bool:
+    latin = len(re.findall(r"[A-Za-z]", text))
+    cyrillic = len(re.findall(r"[А-Яа-яЁё]", text))
+    return latin >= 12 and latin > cyrillic
+
+
+def _is_model_aside(text: str) -> bool:
+    return bool(_MODEL_ASIDE.search(text)) or _latin_majority(text)
+
+
+_ANY_SIGNATURE = re.compile(
+    r"(?i)с\s+уважением\s*,?\s*(?:команда(?:\s+компании)?\s+|компания\s+)?вмпавто\s*[.!]?"
+)
+
+
+def _keep_customer_reply(text: str) -> str:
+    """Оставляет текст покупателю и отбрасывает рассуждения модели."""
+    greeting = re.search(r"Здравствуйте\s*!", text)
+    if greeting:
+        text = text[greeting.start() :]
+    signature_at = _ANY_SIGNATURE.search(text)
+    if signature_at:
+        text = text[: signature_at.end()]
+
+    paragraphs = []
+    for paragraph in re.split(r"\n+", text):
+        sentences = re.split(r"(?<=[.!?])\s+", paragraph.strip())
+        kept = [sentence for sentence in sentences if sentence and not _is_model_aside(sentence)]
+        if kept:
+            paragraphs.append(" ".join(kept))
+    return "\n\n".join(paragraphs).strip()
+
+
+def _drop_unprofessional_sentences(text: str) -> str:
+    paragraphs = []
+    for paragraph in re.split(r"\n+", text):
+        sentences = re.split(r"(?<=[.!?])\s+", paragraph.strip())
+        kept = [
+            sentence
+            for sentence in sentences
+            if sentence and not _UNPROFESSIONAL_SENTENCE.search(sentence)
+        ]
+        if kept:
+            paragraphs.append(" ".join(kept))
+    return "\n\n".join(paragraphs).strip()
 
 
 def sanitize_answer_text(text: str) -> str:
@@ -351,18 +493,23 @@ def sanitize_answer_text(text: str) -> str:
         cleaned = pattern.sub(replacement, cleaned)
     for pattern, replacement in _OIL_TERMINOLOGY_REPLACEMENTS:
         cleaned = pattern.sub(replacement, cleaned)
-    return cleaned
+    return _drop_unprofessional_sentences(_keep_customer_reply(cleaned))
 
 
 def ensure_signature(text: str) -> str:
-    cleaned = sanitize_answer_text(text.strip())
-    if SIGNATURE not in cleaned:
-        cleaned = f"{cleaned}\n\n{SIGNATURE}"
-    return cleaned
+    cleaned = _ANY_SIGNATURE.sub("", sanitize_answer_text(text.strip()))
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    if not cleaned:
+        cleaned = "Здравствуйте!"
+    return f"{cleaned}\n\n{SIGNATURE}"
 
 
 def build_damage_redirect_answer() -> str:
     return ensure_signature(DAMAGE_REDIRECT_ANSWER)
+
+
+def build_no_claim_answer() -> str:
+    return ensure_signature(NO_CLAIM_ANSWER)
 
 
 def build_wrong_product_answer() -> str:
